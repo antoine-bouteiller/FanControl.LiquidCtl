@@ -45,6 +45,11 @@ def _stable_device_id(lc_device: BaseDriver, taken: set[int]) -> int:
     return device_id
 
 
+def _set_pump_with_kick(lc_device: BaseDriver, channel: str, duty: int) -> None:
+    lc_device.set_fixed_speed(channel=channel, duty=duty + 1 if duty < 100 else 99)
+    lc_device.set_fixed_speed(channel=channel, duty=duty)
+
+
 class LiquidctlService:
     """Service for managing liquidctl devices with thread-safe operations."""
 
@@ -53,6 +58,7 @@ class LiquidctlService:
         self.device_status_cache: dict[int, list[StatusValue]] = {}
         self.speed_channels: dict[int, list[str]] = {}
         self.previous_duty: dict[str, tuple[str | int | None, float]] = {}
+        self._pump_kicked: set[int] = set()
         self._executor: DeviceExecutor = DeviceExecutor()
 
     def __enter__(self) -> Self:
@@ -287,15 +293,27 @@ class LiquidctlService:
             return
 
         lc_device = self.devices[device_id]
-        speed_job = self._executor.submit(
-            device_id, lc_device.set_fixed_speed, **speed_kwargs
+        kick = (
+            channel == "pump"
+            and device_id not in self._pump_kicked
+            and driver_quirks.needs_pump_kick(lc_device)
         )
+        if kick:
+            speed_job = self._executor.submit(
+                device_id, _set_pump_with_kick, lc_device=lc_device, **speed_kwargs
+            )
+        else:
+            speed_job = self._executor.submit(
+                device_id, lc_device.set_fixed_speed, **speed_kwargs
+            )
         try:
             speed_job.result(timeout=DEVICE_OPERATION_TIMEOUT)
         except FuturesTimeoutError as err:
             raise LiquidctlException(
                 f"Timeout setting speed for device #{device_id}"
             ) from err
+        if kick:
+            self._pump_kicked.add(device_id)
         self.previous_duty[cache_key] = (duty, time.monotonic())
 
     def _is_duty_fresh(self, cache_key: str, duty: str | int | None) -> bool:
@@ -414,6 +432,7 @@ class LiquidctlService:
         self.device_status_cache.clear()
         self.speed_channels.clear()
         self.previous_duty.clear()
+        self._pump_kicked.clear()
 
     @staticmethod
     def _stringify_status(

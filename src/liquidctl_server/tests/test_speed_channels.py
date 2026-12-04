@@ -1,4 +1,5 @@
 import pytest
+from liquidctl.driver.asus_ryujin import AsusRyujin
 from liquidctl.driver.commander_core import CommanderCore
 from liquidctl.driver.commander_pro import CommanderPro
 from liquidctl.driver.hydro_platinum import HydroPlatinum
@@ -9,6 +10,7 @@ from liquidctl_server.service.driver_quirks import (
     Aquacomputer,
     ControlHub,
     HydroPro,
+    needs_pump_kick,
     speed_channels,
 )
 
@@ -88,3 +90,9 @@ def test_control_hub_uses_speed_channels_keys():
 def test_h1v2_uses_speed_channels_keys():
     device = _fake(H1V2, _speed_channels={"fan1": (0, False)})
     assert speed_channels(device) == ["fan1"]
+
+
+def test_only_ryujin3_needs_pump_kick():
+    assert needs_pump_kick(_fake(AsusRyujin, _duty_channel=1))
+    assert not needs_pump_kick(_fake(AsusRyujin, _duty_channel=0))
+    assert not needs_pump_kick(object())

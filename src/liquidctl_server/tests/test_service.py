@@ -2,9 +2,10 @@ import logging
 import re
 import time
 from concurrent.futures import TimeoutError as FuturesTimeoutError
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import pytest
+from liquidctl.driver.asus_ryujin import AsusRyujin
 
 from liquidctl_server.models import (
     BadRequestException,
@@ -201,6 +202,78 @@ class TestSetFixedSpeedDeduplication:
 
         with pytest.raises(BadRequestException, match="Invalid duty"):
             svc.set_fixed_speed(1, {"channel": "fan1", "duty": "50"})
+
+
+def _make_ryujin3():
+    device = AsusRyujin.__new__(AsusRyujin)
+    device._duty_channel = 1
+    device.set_fixed_speed = MagicMock()
+    return device
+
+
+def _run_jobs_inline(svc):
+    def submit(device_id, fn, **kwargs):
+        future = MagicMock()
+        future.result.return_value = fn(**kwargs)
+        return future
+
+    svc._executor.submit.side_effect = submit
+
+
+class TestRyujin3PumpKick:
+    def test_first_pump_write_changes_stored_duty_before_target(self):
+        svc = _make_service()
+        device = _make_ryujin3()
+        svc.devices = {1: device}
+        _run_jobs_inline(svc)
+
+        svc.set_fixed_speed(1, {"channel": "pump", "duty": 40})
+        svc.set_fixed_speed(1, {"channel": "pump", "duty": 50})
+
+        assert device.set_fixed_speed.call_args_list == [
+            call(channel="pump", duty=41),
+            call(channel="pump", duty=40),
+            call(channel="pump", duty=50),
+        ]
+
+    def test_kick_at_full_duty_goes_below(self):
+        svc = _make_service()
+        device = _make_ryujin3()
+        svc.devices = {1: device}
+        _run_jobs_inline(svc)
+
+        svc.set_fixed_speed(1, {"channel": "pump", "duty": 100})
+
+        assert device.set_fixed_speed.call_args_list == [
+            call(channel="pump", duty=99),
+            call(channel="pump", duty=100),
+        ]
+
+    def test_pump_fan_write_is_not_kicked(self):
+        svc = _make_service()
+        device = _make_ryujin3()
+        svc.devices = {1: device}
+        _run_jobs_inline(svc)
+
+        svc.set_fixed_speed(1, {"channel": "pump-fan", "duty": 40})
+
+        device.set_fixed_speed.assert_called_once_with(channel="pump-fan", duty=40)
+
+    def test_failed_kick_is_retried_on_next_write(self):
+        svc = _make_service()
+        device = _make_ryujin3()
+        device.set_fixed_speed.side_effect = [OSError("write failed"), None, None]
+        svc.devices = {1: device}
+        _run_jobs_inline(svc)
+
+        with pytest.raises(OSError):
+            svc.set_fixed_speed(1, {"channel": "pump", "duty": 40})
+        svc.set_fixed_speed(1, {"channel": "pump", "duty": 40})
+
+        assert device.set_fixed_speed.call_args_list[1:] == [
+            call(channel="pump", duty=41),
+            call(channel="pump", duty=40),
+        ]
 
 
 def _make_future(return_value=None):
