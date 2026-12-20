@@ -1,8 +1,11 @@
 import pytest
+from liquidctl.driver.asetek import Hydro690Lc, Legacy690Lc, Modern690Lc
 from liquidctl.driver.asus_ryujin import AsusRyujin
 from liquidctl.driver.commander_core import CommanderCore
 from liquidctl.driver.commander_pro import CommanderPro
+from liquidctl.driver.coolit import Coolit
 from liquidctl.driver.hydro_platinum import HydroPlatinum
+from liquidctl.driver.kraken2 import Kraken2
 from liquidctl.driver.smart_device import SmartDevice, SmartDevice2
 
 from liquidctl_server.service.driver_quirks import (
@@ -90,6 +93,24 @@ def test_control_hub_uses_speed_channels_keys():
 def test_h1v2_uses_speed_channels_keys():
     device = _fake(H1V2, _speed_channels={"fan1": (0, False)})
     assert speed_channels(device) == ["fan1"]
+
+
+def test_kraken2_exposes_fan_and_pump_when_cooling_supported():
+    assert speed_channels(_fake(Kraken2, supports_cooling=True)) == ["fan", "pump"]
+
+
+def test_kraken_m22_has_no_speed_channels():
+    assert speed_channels(_fake(Kraken2, supports_cooling=False)) == []
+
+
+@pytest.mark.parametrize("driver_cls", [Modern690Lc, Legacy690Lc, Hydro690Lc])
+def test_asetek_690lc_exposes_fan_and_pump(driver_cls):
+    assert speed_channels(_fake(driver_cls)) == ["fan", "pump"]
+
+
+def test_coolit_uses_fan_names():
+    device = _fake(Coolit, _fan_names=["fan1", "fan2"])
+    assert speed_channels(device) == ["fan1", "fan2"]
 
 
 def test_only_ryujin3_needs_pump_kick():

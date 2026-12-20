@@ -1,6 +1,9 @@
+from liquidctl.driver.asetek import Hydro690Lc, Legacy690Lc, Modern690Lc
 from liquidctl.driver.base import BaseDriver
 from liquidctl.driver.commander_pro import CommanderPro
+from liquidctl.driver.coolit import Coolit
 from liquidctl.driver.hydro_platinum import HydroPlatinum
+from liquidctl.driver.kraken2 import Kraken2
 from liquidctl.driver.smart_device import SmartDevice, SmartDevice2
 
 try:
@@ -50,7 +53,12 @@ def speed_channels(device: BaseDriver) -> list[str]:
         return list(getattr(device, "_device_info", {}).get("fan_ctrl", {}).keys())
     if _is_a(device, CommanderCore):
         return ["pump"] if getattr(device, "_has_pump", False) else []
-    if isinstance(device, (CommanderPro, HydroPlatinum)):
+    if isinstance(device, Kraken2):
+        # False on the Kraken M22, which shares this driver.
+        return ["fan", "pump"] if getattr(device, "supports_cooling", False) else []
+    if isinstance(device, (Modern690Lc, Legacy690Lc, Hydro690Lc)):
+        return ["fan", "pump"]
+    if isinstance(device, (CommanderPro, HydroPlatinum, Coolit)):
         return list(getattr(device, "_fan_names", []))
     if _is_a(device, HydroPro):
         return [f"fan{i + 1}" for i in range(getattr(device, "_fan_count", 0))]
